@@ -1,0 +1,8 @@
+{
+  "name": " ESP32 Power Monitor",
+  "description": "Real-time 12V battery bank, solar PV, and load telemetry console for ESP32 power monitoring systems.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
