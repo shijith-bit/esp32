@@ -8,11 +8,11 @@ interface ThresholdsViewProps {
 }
 
 const DEFAULT_VALUES: ProtectionThresholds = {
-  lowVoltageWarnV: 12.1,
-  lowVoltageCutoffV: 11.5,
-  overCurrentLimitA: 25.0,
-  overTempWarnC: 45.0,
-  batteryCapacityAh: 100,
+  lowVoltageWarnV: 22.8,
+  lowVoltageCutoffV: 20.4,
+  pvActiveThresholdV: 2.0,
+  nominalAcVoltageV: 230,
+  batteryCapacityAh: 200,
 };
 
 export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
@@ -27,19 +27,19 @@ export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <section className="instrument-panel p-6 lg:col-span-2">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-[#24324a]">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-[#252e3d]">
           <div>
             <h2 className="text-base font-semibold text-slate-100">
-              Protection &amp; Battery Calibration Thresholds
+              24V Hybrid Bank &amp; Protection Thresholds
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Changes immediately update real-time fault detection and battery state-of-charge modeling.
+              Calibrates power flow activation limits and low-voltage protection rules for live Firebase packets and the simulator.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onChange(DEFAULT_VALUES)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-medium bg-[#0f172a] border border-[#334155] text-slate-200 hover:border-slate-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-medium bg-[#11161f] border border-[#334155] text-slate-200 hover:border-slate-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Defaults</span>
@@ -52,20 +52,20 @@ export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
               htmlFor="lowVoltageWarnV"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Low Battery Warning (V)
+              24V Low Battery Warning (V)
             </label>
             <input
               id="lowVoltageWarnV"
               type="number"
-              step="0.1"
-              min="10.5"
-              max="13.2"
+              step="0.2"
+              min="20.0"
+              max="26.0"
               value={thresholds.lowVoltageWarnV}
               onChange={(e) => updateField('lowVoltageWarnV', parseFloat(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-md bg-[#0b1120] border border-[#24324a] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#38bdf8]"
+              className="w-full px-3 py-2.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#3b82f6]"
             />
             <p className="text-xs text-slate-400 mt-1.5">
-              Triggers warning badge when bank drops below this voltage.
+              Triggers warning alert when the 24V bank falls at or below this voltage.
             </p>
           </div>
 
@@ -74,64 +74,64 @@ export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
               htmlFor="lowVoltageCutoffV"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Low Voltage Disconnect Cutoff (V)
+              Battery Flow / LVD Cutoff (V)
             </label>
             <input
               id="lowVoltageCutoffV"
               type="number"
-              step="0.1"
-              min="10.0"
-              max="12.5"
+              step="0.2"
+              min="18.0"
+              max="24.0"
               value={thresholds.lowVoltageCutoffV}
               onChange={(e) => updateField('lowVoltageCutoffV', parseFloat(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-md bg-[#0b1120] border border-[#24324a] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#38bdf8]"
+              className="w-full px-3 py-2.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#3b82f6]"
             />
             <p className="text-xs text-slate-400 mt-1.5">
-              Triggers critical fault state to protect cell longevity.
+              Matches active flow threshold (default 20.4 V) and triggers critical LVD fault.
             </p>
           </div>
 
           <div>
             <label
-              htmlFor="overCurrentLimitA"
+              htmlFor="pvActiveThresholdV"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Load Overcurrent Limit (A)
+              PV Flow Activation Voltage (V)
             </label>
             <input
-              id="overCurrentLimitA"
+              id="pvActiveThresholdV"
               type="number"
               step="0.5"
-              min="5"
-              max="100"
-              value={thresholds.overCurrentLimitA}
-              onChange={(e) => updateField('overCurrentLimitA', parseFloat(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-md bg-[#0b1120] border border-[#24324a] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#38bdf8]"
+              min="0.5"
+              max="20"
+              value={thresholds.pvActiveThresholdV}
+              onChange={(e) => updateField('pvActiveThresholdV', parseFloat(e.target.value))}
+              className="w-full px-3 py-2.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#3b82f6]"
             />
             <p className="text-xs text-slate-400 mt-1.5">
-              Warning activates at 85% of limit; fault triggers at 100%.
+              Minimum PV voltage (default 2.0 V) required to animate the solar input path.
             </p>
           </div>
 
           <div>
             <label
-              htmlFor="overTempWarnC"
+              htmlFor="nominalAcVoltageV"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Thermal Warning Threshold (°C)
+              Nominal AC Mains Voltage (V)
             </label>
             <input
-              id="overTempWarnC"
+              id="nominalAcVoltageV"
               type="number"
-              step="1"
-              min="30"
-              max="75"
-              value={thresholds.overTempWarnC}
-              onChange={(e) => updateField('overTempWarnC', parseFloat(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-md bg-[#0b1120] border border-[#24324a] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#38bdf8]"
+              step="5"
+              min="110"
+              max="240"
+              value={thresholds.nominalAcVoltageV}
+              onChange={(e) => updateField('nominalAcVoltageV', parseFloat(e.target.value))}
+              className="w-full px-3 py-2.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#3b82f6]"
             />
             <p className="text-xs text-slate-400 mt-1.5">
-              Monitors NTC / DS18B20 battery enclosure temperature sensor.
+              Grid reference voltage used by the 24V hybrid inverter simulator.
             </p>
           </div>
 
@@ -140,20 +140,20 @@ export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
               htmlFor="batteryCapacityAh"
               className="block text-xs font-medium text-slate-300 mb-1.5"
             >
-              Nominal Bank Capacity (Ah)
+              Nominal 24V Bank Capacity (Ah)
             </label>
             <input
               id="batteryCapacityAh"
               type="number"
-              step="10"
-              min="20"
-              max="800"
+              step="20"
+              min="50"
+              max="1000"
               value={thresholds.batteryCapacityAh}
               onChange={(e) => updateField('batteryCapacityAh', parseFloat(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-md bg-[#0b1120] border border-[#24324a] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#38bdf8]"
+              className="w-full px-3 py-2.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-sm font-mono tabular-nums text-slate-100 focus:outline-none focus:border-[#3b82f6]"
             />
             <p className="text-xs text-slate-400 mt-1.5">
-              Used for Coulomb-counting runtime and reserve capacity math.
+              Used to compute stored kWh reserve at 25.6 V nominal.
             </p>
           </div>
         </div>
@@ -162,36 +162,36 @@ export const ThresholdsView: React.FC<ThresholdsViewProps> = ({
       <aside className="instrument-panel p-6 flex flex-col justify-between">
         <div>
           <h3 className="text-sm font-semibold text-slate-100 mb-3">
-            12V Bank Reference Band
+            24V Bank Reference Band
           </h3>
           <dl className="space-y-3 text-xs font-mono tabular-nums">
-            <div className="flex justify-between py-2 border-b border-[#24324a]">
+            <div className="flex justify-between py-2 border-b border-[#252e3d]">
               <dt className="text-slate-400">Absorption / Bulk</dt>
-              <dd className="text-[#22c55e]">14.20 – 14.60 V</dd>
+              <dd className="text-[#10b981]">28.20 – 28.80 V</dd>
             </div>
-            <div className="flex justify-between py-2 border-b border-[#24324a]">
+            <div className="flex justify-between py-2 border-b border-[#252e3d]">
               <dt className="text-slate-400">Float / Resting</dt>
-              <dd className="text-[#38bdf8]">13.20 – 13.60 V</dd>
+              <dd className="text-[#3b82f6]">26.80 – 27.40 V</dd>
             </div>
-            <div className="flex justify-between py-2 border-b border-[#24324a]">
+            <div className="flex justify-between py-2 border-b border-[#252e3d]">
               <dt className="text-slate-400">Warning Trigger</dt>
-              <dd className="text-[#eab308]">&le; {thresholds.lowVoltageWarnV.toFixed(2)} V</dd>
+              <dd className="text-[#f59e0b]">&le; {thresholds.lowVoltageWarnV.toFixed(2)} V</dd>
             </div>
-            <div className="flex justify-between py-2 border-b border-[#24324a]">
+            <div className="flex justify-between py-2 border-b border-[#252e3d]">
               <dt className="text-slate-400">LVD Cutoff</dt>
               <dd className="text-[#ef4444]">&le; {thresholds.lowVoltageCutoffV.toFixed(2)} V</dd>
             </div>
             <div className="flex justify-between py-2">
-              <dt className="text-slate-400">Stored Energy (12.8V)</dt>
+              <dt className="text-slate-400">Stored Energy (25.6V)</dt>
               <dd className="text-slate-200">
-                {(thresholds.batteryCapacityAh * 12.8).toFixed(0)} Wh
+                {((thresholds.batteryCapacityAh * 25.6) / 1000).toFixed(2)} kWh
               </dd>
             </div>
           </dl>
         </div>
 
-        <p className="text-xs text-slate-400 leading-relaxed mt-6 pt-4 border-t border-[#24324a]">
-          Thresholds apply immediately to incoming telemetry packets whether running in simulated physics mode or polling a live ESP32 HTTP endpoint.
+        <p className="text-xs text-slate-400 leading-relaxed mt-6 pt-4 border-t border-[#252e3d]">
+          Protection thresholds evaluate continuously against incoming Firebase RTDB sensor packets and simulated 24V hybrid inverter cycles.
         </p>
       </aside>
     </div>

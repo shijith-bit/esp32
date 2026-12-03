@@ -6,39 +6,38 @@ interface TelemetryChartProps {
 }
 
 interface ChannelConfig {
-  key: 'solarPowerW' | 'loadPowerW' | 'battVoltage';
+  key: 'solarKw' | 'loadKw' | 'battVoltage';
   label: string;
-  unit: string;
   color: string;
 }
 
 const CHANNELS: ChannelConfig[] = [
-  { key: 'solarPowerW', label: 'Solar Input', unit: 'W', color: '#38bdf8' },
-  { key: 'loadPowerW', label: 'Load Draw', unit: 'W', color: '#eab308' },
-  { key: 'battVoltage', label: 'Battery Bus', unit: 'V', color: '#22c55e' },
+  { key: 'solarKw', label: 'PV Output (kW)', color: '#f59e0b' },
+  { key: 'loadKw', label: 'Load Draw (kW)', color: '#3b82f6' },
+  { key: 'battVoltage', label: 'Battery Bus (V)', color: '#a855f7' },
 ];
 
 export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [visible, setVisible] = useState<Record<string, boolean>>({
-    solarPowerW: true,
-    loadPowerW: true,
+    solarKw: true,
+    loadKw: true,
     battVoltage: true,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const width = 820;
-  const height = 240;
+  const height = 230;
   const pad = { top: 18, right: 52, bottom: 28, left: 48 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const { maxWatt, minVolt, maxVolt, solarPath, loadPath, voltPath, solarArea } = useMemo(() => {
+  const { maxKw, minVolt, maxVolt, solarPath, loadPath, voltPath, solarArea } = useMemo(() => {
     if (history.length === 0) {
       return {
-        maxWatt: 300,
-        minVolt: 11.0,
-        maxVolt: 14.5,
+        maxKw: 2.5,
+        minVolt: 20.0,
+        maxVolt: 30.0,
         solarPath: '',
         loadPath: '',
         voltPath: '',
@@ -46,18 +45,18 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
       };
     }
 
-    const rawMaxW = Math.max(
-      120,
-      ...history.map((p) => Math.max(p.solarPowerW, p.loadPowerW))
+    const rawMaxKw = Math.max(
+      1.0,
+      ...history.map((p) => Math.max(p.solarKw, p.loadKw))
     );
-    const maxW = Math.ceil(rawMaxW / 50) * 50;
+    const maxK = Math.ceil(rawMaxKw * 2) / 2;
 
-    const minV = 10.8;
-    const maxV = 14.8;
+    const minV = 19.0;
+    const maxV = 30.0;
 
     const xAt = (i: number) =>
       pad.left + (history.length > 1 ? (i / (history.length - 1)) * plotW : plotW / 2);
-    const yWatt = (w: number) => pad.top + plotH - (w / maxW) * plotH;
+    const yKw = (kw: number) => pad.top + plotH - (kw / maxK) * plotH;
     const yVolt = (v: number) =>
       pad.top + plotH - ((Math.min(maxV, Math.max(minV, v)) - minV) / (maxV - minV)) * plotH;
 
@@ -66,8 +65,8 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
         .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${fn(p).toFixed(1)}`)
         .join(' ');
 
-    const sLine = buildLine((p) => yWatt(p.solarPowerW));
-    const lLine = buildLine((p) => yWatt(p.loadPowerW));
+    const sLine = buildLine((p) => yKw(p.solarKw));
+    const lLine = buildLine((p) => yKw(p.loadKw));
     const vLine = buildLine((p) => yVolt(p.battVoltage));
 
     const firstX = xAt(0).toFixed(1);
@@ -76,7 +75,7 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
     const sArea = `${sLine} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`;
 
     return {
-      maxWatt: maxW,
+      maxKw: maxK,
       minVolt: minV,
       maxVolt: maxV,
       solarPath: sLine,
@@ -106,14 +105,14 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
       ? pad.left + (hoverIdx / (history.length - 1)) * plotW
       : null;
 
-  const wattTicks = [0, 0.25, 0.5, 0.75, 1];
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
     <section className="instrument-panel p-5">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
-          <h2 className="text-sm font-semibold tracking-wide text-slate-200">
-            Real-Time Power &amp; Bus Voltage Waveform
+          <h2 className="text-sm font-semibold text-slate-100">
+            24V Hybrid Power &amp; Bus Voltage Waveform
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             Rolling 60-sample window · Hover waveform for exact sample inspection
@@ -130,8 +129,8 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
                 onClick={() => toggleChannel(ch.key)}
                 className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[#0f172a] border-[#334155] text-slate-100'
-                    : 'bg-transparent border-[#1e293b] text-slate-500 hover:text-slate-300'
+                    ? 'bg-[#11161f] border-[#334155] text-slate-100'
+                    : 'bg-transparent border-[#1e2633] text-slate-500 hover:text-slate-300'
                 }`}
               >
                 <span
@@ -147,20 +146,20 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
 
       <div className="relative w-full">
         {activePoint && (
-          <div className="mb-2 flex flex-wrap items-center gap-4 px-3 py-1.5 rounded-md bg-[#0b1120] border border-[#24324a] text-xs font-mono tabular-nums">
+          <div className="mb-2 flex flex-wrap items-center gap-4 px-3 py-1.5 rounded-md bg-[#0b0e14] border border-[#252e3d] text-xs font-mono tabular-nums">
             <span className="text-slate-400">T = {activePoint.timeLabel}</span>
-            {visible.solarPowerW && (
-              <span className="text-[#38bdf8]">
-                PV: {activePoint.solarPowerW.toFixed(1)} W
+            {visible.solarKw && (
+              <span className="text-[#f59e0b]">
+                PV: {activePoint.solarKw.toFixed(2)} kW
               </span>
             )}
-            {visible.loadPowerW && (
-              <span className="text-[#eab308]">
-                LOAD: {activePoint.loadPowerW.toFixed(1)} W
+            {visible.loadKw && (
+              <span className="text-[#3b82f6]">
+                LOAD: {activePoint.loadKw.toFixed(2)} kW
               </span>
             )}
             {visible.battVoltage && (
-              <span className="text-[#22c55e]">
+              <span className="text-[#a855f7]">
                 BATT: {activePoint.battVoltage.toFixed(2)} V
               </span>
             )}
@@ -174,19 +173,18 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIdx(null)}
           role="img"
-          aria-label="Real-time solar power, load power, and battery voltage chart"
+          aria-label="Real-time solar power, load power, and 24V battery voltage chart"
         >
           <defs>
-            <linearGradient id="solarAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.0" />
+            <linearGradient id="pvAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.0" />
             </linearGradient>
           </defs>
 
-          {/* Horizontal Grid Lines + Left Watt Axis + Right Volt Axis */}
-          {wattTicks.map((t) => {
+          {ticks.map((t) => {
             const y = pad.top + plotH - t * plotH;
-            const wLabel = Math.round(t * maxWatt);
+            const kwLabel = (t * maxKw).toFixed(1);
             const vLabel = (minVolt + t * (maxVolt - minVolt)).toFixed(1);
             return (
               <g key={t}>
@@ -195,7 +193,7 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
                   y1={y}
                   x2={pad.left + plotW}
                   y2={y}
-                  stroke="#24324a"
+                  stroke="#252e3d"
                   strokeWidth="1"
                   strokeDasharray={t === 0 ? undefined : '3 3'}
                 />
@@ -205,13 +203,13 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
                   textAnchor="end"
                   className="fill-slate-400 font-mono text-[10px] tabular-nums"
                 >
-                  {wLabel}W
+                  {kwLabel}kW
                 </text>
                 <text
                   x={pad.left + plotW + 8}
                   y={y + 3}
                   textAnchor="start"
-                  className="fill-[#22c55e]/80 font-mono text-[10px] tabular-nums"
+                  className="fill-[#a855f7]/80 font-mono text-[10px] tabular-nums"
                 >
                   {vLabel}V
                 </text>
@@ -219,7 +217,6 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
             );
           })}
 
-          {/* X-axis timestamp ticks */}
           {history.length > 1 &&
             [0, Math.floor((history.length - 1) / 2), history.length - 1].map((idx) => {
               const x = pad.left + (idx / (history.length - 1)) * plotW;
@@ -236,14 +233,13 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
               );
             })}
 
-          {/* Solar Area + Line */}
-          {visible.solarPowerW && solarPath && (
+          {visible.solarKw && solarPath && (
             <>
-              <path d={solarArea} fill="url(#solarAreaGrad)" />
+              <path d={solarArea} fill="url(#pvAreaGrad)" />
               <path
                 d={solarPath}
                 fill="none"
-                stroke="#38bdf8"
+                stroke="#f59e0b"
                 strokeWidth="2"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -251,24 +247,22 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
             </>
           )}
 
-          {/* Load Line */}
-          {visible.loadPowerW && loadPath && (
+          {visible.loadKw && loadPath && (
             <path
               d={loadPath}
               fill="none"
-              stroke="#eab308"
+              stroke="#3b82f6"
               strokeWidth="2"
               strokeLinejoin="round"
               strokeLinecap="round"
             />
           )}
 
-          {/* Battery Voltage Line (dashed secondary axis) */}
           {visible.battVoltage && voltPath && (
             <path
               d={voltPath}
               fill="none"
-              stroke="#22c55e"
+              stroke="#a855f7"
               strokeWidth="1.75"
               strokeDasharray="5 3"
               strokeLinejoin="round"
@@ -276,7 +270,6 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
             />
           )}
 
-          {/* Crosshair Line */}
           {hoverX !== null && activePoint && (
             <g>
               <line
@@ -287,23 +280,23 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
                 stroke="#64748b"
                 strokeWidth="1"
               />
-              {visible.solarPowerW && (
+              {visible.solarKw && (
                 <circle
                   cx={hoverX}
-                  cy={pad.top + plotH - (activePoint.solarPowerW / maxWatt) * plotH}
+                  cy={pad.top + plotH - (activePoint.solarKw / maxKw) * plotH}
                   r="3.5"
-                  fill="#38bdf8"
-                  stroke="#0b1120"
+                  fill="#f59e0b"
+                  stroke="#0b0e14"
                   strokeWidth="1.5"
                 />
               )}
-              {visible.loadPowerW && (
+              {visible.loadKw && (
                 <circle
                   cx={hoverX}
-                  cy={pad.top + plotH - (activePoint.loadPowerW / maxWatt) * plotH}
+                  cy={pad.top + plotH - (activePoint.loadKw / maxKw) * plotH}
                   r="3.5"
-                  fill="#eab308"
-                  stroke="#0b1120"
+                  fill="#3b82f6"
+                  stroke="#0b0e14"
                   strokeWidth="1.5"
                 />
               )}
@@ -318,8 +311,8 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history }) => {
                       plotH
                   }
                   r="3.5"
-                  fill="#22c55e"
-                  stroke="#0b1120"
+                  fill="#a855f7"
+                  stroke="#0b0e14"
                   strokeWidth="1.5"
                 />
               )}

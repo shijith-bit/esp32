@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BatteryChargeStage,
   DataSourceMode,
   FaultEvent,
+  FirebaseSensorPayload,
   LoadPreset,
   PowerTelemetry,
   ProtectionThresholds,
@@ -11,19 +11,22 @@ import {
   TelemetryPoint,
 } from '../types/telemetry';
 
+export const DEFAULT_FIREBASE_URL =
+  'https://esp32-monitor-825e6-default-rtdb.asia-southeast1.firebasedatabase.app/sensors.json';
+
 const DEFAULT_THRESHOLDS: ProtectionThresholds = {
-  lowVoltageWarnV: 12.1,
-  lowVoltageCutoffV: 11.5,
-  overCurrentLimitA: 25.0,
-  overTempWarnC: 45.0,
-  batteryCapacityAh: 100,
+  lowVoltageWarnV: 22.8,
+  lowVoltageCutoffV: 20.4,
+  pvActiveThresholdV: 2.0,
+  nominalAcVoltageV: 230,
+  batteryCapacityAh: 200,
 };
 
 const DEFAULT_RELAYS: RelayState = {
-  solarInput: true,
-  dcAuxLoad: true,
-  inverterAc: true,
-  coolingFan: false,
+  pvBreaker: true,
+  acGridInput: true,
+  inverterOutput: true,
+  batteryContactor: true,
 };
 
 function formatTimeLabel(ts: number): string {
@@ -40,127 +43,117 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
-function evaluateFault(
+function evaluateSystemState(
   battV: number,
-  loadA: number,
-  tempC: number,
+  circuitFault: boolean,
+  battStatus: string,
   thresholds: ProtectionThresholds
 ): { code: string; severity: SystemSeverity } {
-  if (battV <= thresholds.lowVoltageCutoffV) {
-    return { code: 'LOW VOLTAGE CUTOFF', severity: 'err' };
+  if (circuitFault) {
+    return { code: 'Circuit Fault', severity: 'err' };
   }
-  if (loadA >= thresholds.overCurrentLimitA) {
-    return { code: 'OVERCURRENT FAULT', severity: 'err' };
+  if (battV > 0 && battV <= thresholds.lowVoltageCutoffV) {
+    return { code: 'Low Voltage Cutoff', severity: 'err' };
   }
-  if (tempC >= thresholds.overTempWarnC + 8) {
-    return { code: 'THERMAL SHUTDOWN', severity: 'err' };
+  if (
+    (battV > 0 && battV <= thresholds.lowVoltageWarnV) ||
+    battStatus.toUpperCase().includes('LOW') ||
+    battStatus.toUpperCase().includes('WARN')
+  ) {
+    return { code: 'Low Battery Warning', severity: 'warn' };
   }
-  if (battV <= thresholds.lowVoltageWarnV) {
-    return { code: 'LOW BATTERY WARN', severity: 'warn' };
-  }
-  if (loadA >= thresholds.overCurrentLimitA * 0.85) {
-    return { code: 'HIGH LOAD WARN', severity: 'warn' };
-  }
-  if (tempC >= thresholds.overTempWarnC) {
-    return { code: 'ELEVATED TEMP', severity: 'warn' };
-  }
-  return { code: 'SYSTEM OK', severity: 'ok' };
+  return { code: 'Normal', severity: 'ok' };
 }
 
-function voltageFromSoc(socPct: number, netCurrentA: number): number {
-  // 12V LiFePO4 / AGM hybrid curve with slight internal resistance sag/rise
-  const baseV = 11.4 + (socPct / 100) * 1.95;
-  const irDelta = netCurrentA * 0.018;
-  return Number(clamp(baseV + irDelta, 10.5, 14.6).toFixed(2));
-}
-
-function createInitialHistory(baseSolarW: number, baseLoadW: number): TelemetryPoint[] {
+function createInitialHistory(): TelemetryPoint[] {
   const now = Date.now();
   const points: TelemetryPoint[] = [];
-  for (let i = 29; i >= 0; i--) {
-    const t = now - i * 1000;
-    const wave = Math.sin((30 - i) * 0.22) * 8;
-    const sW = Math.max(0, Number((baseSolarW + wave).toFixed(1)));
-    const lW = Math.max(0, Number((baseLoadW + Math.cos((30 - i) * 0.18) * 5).toFixed(1)));
-    const v = Number((13.05 + (sW - lW) * 0.0012).toFixed(2));
+  for (let i = 19; i >= 0; i--) {
+    const t = now - i * 2000;
     points.push({
       timestamp: t,
       timeLabel: formatTimeLabel(t),
-      battVoltage: v,
-      solarPowerW: sW,
-      loadPowerW: lW,
+      solarKw: 0,
+      battVoltage: 0,
+      acInputVoltage: 0,
+      loadKw: 0,
     });
   }
   return points;
 }
 
+function createEmptyTelemetry(): PowerTelemetry {
+  return {
+    timestamp: Date.now(),
+    solarKw: 0,
+    solarVoltage: 0,
+    solarPercentage: 0,
+    solarDailyKwh: 0,
+    acInputVoltage: 0,
+    acStatus: 'MAINS OFF',
+    gridActive: false,
+    battVoltage: 0,
+    battPct: 0,
+    battDeficit: 0,
+    battStatus: 'NORMAL',
+    battCurrentA: 0,
+    battActive: false,
+    loadKw: 0,
+    loadCurrentA: 0,
+    loadActive: false,
+    loadDailyKwh: 0,
+    circuitFault: false,
+    faultCode: 'Connecting',
+    faultSeverity: 'warn',
+    netKw: 0,
+    uptimeSec: 0,
+    rawPayload: {
+      solar_kw: 0,
+      solar_voltage: 0,
+      solar_percentage: 0,
+      ac_input_voltage: 0,
+      ac_status: 'MAINS OFF',
+      battery_voltage: 0,
+      battery_percentage: 0,
+      battery_status: 'NORMAL',
+      battery_deficit: 0,
+      circuit_fault: false,
+    },
+  };
+}
+
 export function usePowerMonitor() {
-  const [mode, setMode] = useState<DataSourceMode>('simulated');
-  const [esp32Url, setEsp32Url] = useState<string>('http://192.168.1.50/api/status');
-  const [pollIntervalMs, setPollIntervalMs] = useState<number>(1000);
+  const [mode, setMode] = useState<DataSourceMode>('firebase');
+  const [endpointUrl, setEndpointUrl] = useState<string>(DEFAULT_FIREBASE_URL);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(2000);
   const [isPaused, setIsPaused] = useState<boolean>(false);
 
-  const [irradiancePct, setIrradiancePct] = useState<number>(78);
+  // Simulator parameters (used when mode === 'simulated')
+  const [irradiancePct, setIrradiancePct] = useState<number>(74);
   const [loadPreset, setLoadPreset] = useState<LoadPreset>('nominal');
+  const [simGridOn, setSimGridOn] = useState<boolean>(true);
+  const [simFaultInjected, setSimFaultInjected] = useState<boolean>(false);
+
   const [thresholds, setThresholds] = useState<ProtectionThresholds>(DEFAULT_THRESHOLDS);
   const [relays, setRelays] = useState<RelayState>(DEFAULT_RELAYS);
 
-  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'polling' | 'error'>('connected');
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-
-  const socRef = useRef<number>(84.2);
-  const solarWhRef = useRef<number>(642.5);
-  const loadWhRef = useRef<number>(418.2);
-  const uptimeRef = useRef<number>(14820);
-  const lastFaultCodeRef = useRef<string>('SYSTEM OK');
-
-  const [telemetry, setTelemetry] = useState<PowerTelemetry>(() => {
-    const battPct = socRef.current;
-    const solarPowerW = 195.0;
-    const loadPowerW = 112.4;
-    const battVoltage = 13.18;
-    const battCurrent = Number(((solarPowerW - loadPowerW) / battVoltage).toFixed(2));
-    return {
-      timestamp: Date.now(),
-      battVoltage,
-      battCurrent,
-      battPct,
-      battDeficit: Number((100 - battPct).toFixed(1)),
-      battTempC: 28.4,
-      battStage: 'Bulk',
-      solarVoltage: 18.4,
-      solarCurrent: Number((solarPowerW / 18.4).toFixed(2)),
-      solarPowerW,
-      solarDailyWh: solarWhRef.current,
-      mpptEfficiencyPct: 96.4,
-      loadVoltage: 13.15,
-      loadCurrent: Number((loadPowerW / 13.15).toFixed(2)),
-      loadPowerW,
-      loadDailyWh: loadWhRef.current,
-      netPowerW: Number((solarPowerW - loadPowerW).toFixed(1)),
-      wifiRssiDbm: -56,
-      uptimeSec: uptimeRef.current,
-      faultCode: 'SYSTEM OK',
-      faultSeverity: 'ok',
-    };
-  });
-
-  const [history, setHistory] = useState<TelemetryPoint[]>(() =>
-    createInitialHistory(195, 112)
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'polling' | 'error'>(
+    'polling'
   );
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [hasLivePacket, setHasLivePacket] = useState<boolean>(false);
 
-  const [events, setEvents] = useState<FaultEvent[]>([
-    {
-      id: 'init-1',
-      timestamp: Date.now() - 42000,
-      timeLabel: formatTimeLabel(Date.now() - 42000),
-      severity: 'ok',
-      code: 'SYSTEM OK',
-      message: 'Telemetry link initialized; MPPT tracking active.',
-    },
-  ]);
+  const socRef = useRef<number>(82.0);
+  const solarKwhRef = useRef<number>(2.48);
+  const loadKwhRef = useRef<number>(1.86);
+  const uptimeRef = useRef<number>(0);
+  const lastFaultStateRef = useRef<string>('INIT');
 
-  const appendFaultEvent = useCallback(
+  const [telemetry, setTelemetry] = useState<PowerTelemetry>(() => createEmptyTelemetry());
+  const [history, setHistory] = useState<TelemetryPoint[]>(() => createInitialHistory());
+  const [events, setEvents] = useState<FaultEvent[]>([]);
+
+  const appendEvent = useCallback(
     (severity: SystemSeverity, code: string, message: string) => {
       const now = Date.now();
       setEvents((prev) => [
@@ -172,7 +165,7 @@ export function usePowerMonitor() {
           code,
           message,
         },
-        ...prev.slice(0, 24),
+        ...prev.slice(0, 29),
       ]);
     },
     []
@@ -181,205 +174,152 @@ export function usePowerMonitor() {
   const toggleRelay = useCallback(
     (key: keyof RelayState) => {
       setRelays((prev) => {
-        const nextVal = !prev[key];
+        const next = !prev[key];
         const labels: Record<keyof RelayState, string> = {
-          solarInput: 'PV Array Input Contactor',
-          dcAuxLoad: 'DC Aux Bus Relay',
-          inverterAc: 'Inverter AC Output Relay',
-          coolingFan: 'Enclosure Cooling Fan',
+          pvBreaker: 'PV Array DC Breaker',
+          acGridInput: 'AC Mains Input Relay',
+          inverterOutput: 'Inverter Load Output',
+          batteryContactor: '24V Battery Contactor',
         };
-        appendFaultEvent(
+        appendEvent(
           'ok',
-          'RELAY STATE',
-          `${labels[key]} switched ${nextVal ? 'ON' : 'OFF'}.`
+          'Relay Control',
+          `${labels[key]} switched ${next ? 'ON' : 'OFF'}.`
         );
-        return { ...prev, [key]: nextVal };
+        return { ...prev, [key]: next };
       });
     },
-    [appendFaultEvent]
+    [appendEvent]
   );
 
-  const stepSimulation = useCallback(() => {
-    const now = Date.now();
-    uptimeRef.current += Math.round(pollIntervalMs / 1000);
-
-    // Solar calculation (250W nominal 18V panel array)
-    const jitterSolar = (Math.random() - 0.5) * 4.5;
-    const rawSolarW = relays.solarInput
-      ? clamp((irradiancePct / 100) * 255 + jitterSolar, 0, 275)
-      : 0;
-    const solarVoltage =
-      relays.solarInput && irradiancePct > 3
-        ? Number((17.6 + (irradiancePct / 100) * 2.1 + (Math.random() - 0.5) * 0.15).toFixed(2))
-        : 0.2;
-    const solarPowerW = Number(rawSolarW.toFixed(1));
-    const solarCurrent =
-      solarVoltage > 5 ? Number((solarPowerW / solarVoltage).toFixed(2)) : 0;
-
-    // Load calculation based on preset + relays
-    const presetBaseW: Record<LoadPreset, number> = {
-      idle: 18,
-      nominal: 112,
-      heavy: 245,
-      overload: 355,
-    };
-    let targetLoadW = 0;
-    if (relays.dcAuxLoad) targetLoadW += presetBaseW[loadPreset] * 0.35;
-    if (relays.inverterAc) targetLoadW += presetBaseW[loadPreset] * 0.65;
-    if (relays.coolingFan) targetLoadW += 8.5;
-
-    const jitterLoad = targetLoadW > 0 ? (Math.random() - 0.5) * 5.0 : 0;
-    const loadPowerW = Number(Math.max(0, targetLoadW + jitterLoad).toFixed(1));
-
-    // Integrate SOC (accelerated slightly for observable charge/deficit response)
-    const approxV = voltageFromSoc(socRef.current, 0);
-    const estNetA = (solarPowerW * 0.96 - loadPowerW) / approxV;
-    const dtHours = (pollIntervalMs / 1000) / 3600;
-    // Scale 18x in simulation so users can watch charge/deficit move live
-    const deltaSoc = ((estNetA * dtHours * 18) / thresholds.batteryCapacityAh) * 100;
-    socRef.current = clamp(socRef.current + deltaSoc, 4, 100);
-
-    const battPct = Number(socRef.current.toFixed(1));
-    const battDeficit = Number((100 - battPct).toFixed(1));
-    const battVoltage = voltageFromSoc(battPct, estNetA);
-    const battCurrent = Number(((solarPowerW * 0.96 - loadPowerW) / battVoltage).toFixed(2));
-    const loadVoltage = Number(Math.max(0, battVoltage - Math.abs(loadPowerW) * 0.0004).toFixed(2));
-    const loadCurrent = loadVoltage > 1 ? Number((loadPowerW / loadVoltage).toFixed(2)) : 0;
-
-    // Thermal model
-    const ambientC = 24.5;
-    const thermalLoad = (Math.abs(battCurrent) * 0.32) + (loadPowerW * 0.032) - (relays.coolingFan ? 5.2 : 0);
-    const battTempC = Number(clamp(ambientC + thermalLoad + (Math.random() - 0.5) * 0.25, 18, 62).toFixed(1));
-
-    // Integrate Wh counters
-    solarWhRef.current = Number((solarWhRef.current + solarPowerW * dtHours).toFixed(2));
-    loadWhRef.current = Number((loadWhRef.current + loadPowerW * dtHours).toFixed(2));
-
-    const fault = evaluateFault(battVoltage, loadCurrent, battTempC, thresholds);
-
-    let battStage: BatteryChargeStage = 'Discharging';
-    if (fault.severity === 'err' && fault.code === 'LOW VOLTAGE CUTOFF') {
-      battStage = 'Fault Cutoff';
-    } else if (battVoltage <= thresholds.lowVoltageWarnV) {
-      battStage = 'Low Voltage';
-    } else if (battCurrent > 0.4) {
-      if (battPct >= 98) battStage = 'Float';
-      else if (battPct >= 88) battStage = 'Absorption';
-      else battStage = 'Bulk';
-    }
-
-    if (fault.code !== lastFaultCodeRef.current) {
-      lastFaultCodeRef.current = fault.code;
-      appendFaultEvent(
-        fault.severity,
-        fault.code,
-        fault.severity === 'ok'
-          ? 'All electrical and thermal channels returned within nominal limits.'
-          : `Triggered at ${battVoltage.toFixed(2)}V / ${loadCurrent.toFixed(1)}A / ${battTempC.toFixed(1)}°C.`
-      );
-    }
-
-    const nextTelemetry: PowerTelemetry = {
-      timestamp: now,
-      battVoltage,
-      battCurrent,
-      battPct,
-      battDeficit,
-      battTempC,
-      battStage,
-      solarVoltage,
-      solarCurrent,
-      solarPowerW,
-      solarDailyWh: solarWhRef.current,
-      mpptEfficiencyPct: solarPowerW > 5 ? Number((95.2 + Math.random() * 2.1).toFixed(1)) : 0,
-      loadVoltage,
-      loadCurrent,
-      loadPowerW,
-      loadDailyWh: loadWhRef.current,
-      netPowerW: Number((solarPowerW - loadPowerW).toFixed(1)),
-      wifiRssiDbm: Math.round(-56 + (Math.random() - 0.5) * 4),
-      uptimeSec: uptimeRef.current,
-      faultCode: fault.code,
-      faultSeverity: fault.severity,
-    };
-
-    setTelemetry(nextTelemetry);
-    setConnectionStatus('connected');
-    setConnectionError(null);
-    setHistory((prev) => [
-      ...prev.slice(-59),
-      {
-        timestamp: now,
-        timeLabel: formatTimeLabel(now),
-        battVoltage,
-        solarPowerW,
-        loadPowerW,
-      },
-    ]);
-  }, [appendFaultEvent, irradiancePct, loadPreset, pollIntervalMs, relays, thresholds]);
-
-  const pollEsp32Endpoint = useCallback(async () => {
+  const pollFirebaseEndpoint = useCallback(async () => {
     setConnectionStatus('polling');
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 3500);
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+
     try {
-      const res = await fetch(esp32Url, {
+      const res = await fetch(endpointUrl, {
         signal: controller.signal,
         headers: { Accept: 'application/json' },
       });
       window.clearTimeout(timer);
+
       if (!res.ok) {
         throw new Error(`HTTP ${res.status} ${res.statusText}`);
       }
+
       const data = await res.json();
+      if (!data || typeof data !== 'object') {
+        throw new Error('Empty payload returned from Firebase RTDB /sensors.json');
+      }
+
       const now = Date.now();
+      const dtHours = pollIntervalMs / 1000 / 3600;
+      uptimeRef.current += Math.round(pollIntervalMs / 1000);
 
-      const battVoltage = Number(data.battVoltage ?? data.batt_v ?? 0);
-      const battPct = Number(data.battPct ?? data.batt_pct ?? 0);
-      const battDeficit = Number(data.battDeficit ?? (100 - battPct).toFixed(1));
-      const solarPowerW = Number(data.solarPowerW ?? data.solar_w ?? 0);
-      const solarVoltage = Number(data.solarVoltage ?? data.solar_v ?? 0);
-      const solarCurrent = Number(
-        data.solarCurrent ?? (solarVoltage > 0 ? solarPowerW / solarVoltage : 0)
-      );
-      const loadPowerW = Number(data.loadPowerW ?? data.load_w ?? 0);
-      const loadVoltage = Number(data.loadVoltage ?? battVoltage);
-      const loadCurrent = Number(
-        data.loadCurrent ?? (loadVoltage > 0 ? loadPowerW / loadVoltage : 0)
-      );
-      const battTempC = Number(data.battTempC ?? data.temp_c ?? 25);
-      const battCurrent = Number(
-        data.battCurrent ??
-          (battVoltage > 0 ? (solarPowerW - loadPowerW) / battVoltage : 0)
+      const solarKw = Number(data.solar_kw ?? 0);
+      const solarVoltage = Number(data.solar_voltage ?? 0);
+      const solarPercentage = Number(data.solar_percentage ?? 0);
+
+      const acInputVoltage = Number(data.ac_input_voltage ?? 0);
+      const acStatus = String(data.ac_status ?? 'MAINS OFF');
+
+      const battVoltage = Number(data.battery_voltage ?? 0);
+      const battPct = Number(data.battery_percentage ?? 0);
+      const battStatus = String(data.battery_status ?? 'NORMAL');
+      const battDeficit = Number(
+        data.battery_deficit ?? Math.max(0, 100 - battPct).toFixed(1)
       );
 
-      const fault = evaluateFault(battVoltage, loadCurrent, battTempC, thresholds);
+      const circuitFault = Boolean(data.circuit_fault);
+
+      const gridActive = acStatus.toUpperCase() !== 'MAINS OFF' && acInputVoltage > 20;
+      const pvActive = solarVoltage >= thresholds.pvActiveThresholdV;
+      const battActive = battVoltage > thresholds.lowVoltageCutoffV;
+
+      // Derive load kW if supplied, otherwise estimate active hybrid load from bus state
+      const rawLoadKw =
+        data.load_kw !== undefined
+          ? Number(data.load_kw)
+          : !circuitFault && (pvActive || gridActive || battActive)
+            ? Number(Math.max(0.18, solarKw * 0.62 + (gridActive ? 0.35 : 0)).toFixed(2))
+            : 0;
+      const loadActive = !circuitFault && rawLoadKw > 0.01;
+
+      solarKwhRef.current = Number((solarKwhRef.current + solarKw * dtHours).toFixed(4));
+      loadKwhRef.current = Number((loadKwhRef.current + rawLoadKw * dtHours).toFixed(4));
+
+      const netKw = Number((solarKw - rawLoadKw).toFixed(2));
+      const battCurrentA =
+        battVoltage > 5 ? Number(((netKw * 1000) / battVoltage).toFixed(1)) : 0;
+      const loadCurrentA =
+        acInputVoltage > 50
+          ? Number(((rawLoadKw * 1000) / acInputVoltage).toFixed(1))
+          : battVoltage > 5
+            ? Number(((rawLoadKw * 1000) / battVoltage).toFixed(1))
+            : 0;
+
+      const evalState = evaluateSystemState(battVoltage, circuitFault, battStatus, thresholds);
+
+      if (evalState.code !== lastFaultStateRef.current) {
+        if (lastFaultStateRef.current !== 'INIT') {
+          appendEvent(
+            evalState.severity,
+            evalState.code,
+            `PV ${solarKw.toFixed(2)} kW · AC ${acInputVoltage.toFixed(1)} V (${acStatus}) · Batt ${battVoltage.toFixed(2)} V (${battPct}%)`
+          );
+        } else {
+          appendEvent(
+            evalState.severity,
+            'Firebase Sync',
+            `Connected to live RTDB stream (${evalState.code}).`
+          );
+        }
+        lastFaultStateRef.current = evalState.code;
+      }
+
+      const rawPayload: FirebaseSensorPayload = {
+        solar_kw: solarKw,
+        solar_voltage: solarVoltage,
+        solar_percentage: solarPercentage,
+        ac_input_voltage: acInputVoltage,
+        ac_status: acStatus,
+        battery_voltage: battVoltage,
+        battery_percentage: battPct,
+        battery_status: battStatus,
+        battery_deficit: battDeficit,
+        circuit_fault: circuitFault,
+      };
 
       const nextTelemetry: PowerTelemetry = {
         timestamp: now,
+        solarKw,
+        solarVoltage,
+        solarPercentage,
+        solarDailyKwh: solarKwhRef.current,
+        acInputVoltage,
+        acStatus,
+        gridActive,
         battVoltage,
-        battCurrent: Number(battCurrent.toFixed(2)),
         battPct,
         battDeficit,
-        battTempC,
-        battStage: data.battStage ?? (battCurrent >= 0 ? 'Bulk' : 'Discharging'),
-        solarVoltage,
-        solarCurrent: Number(solarCurrent.toFixed(2)),
-        solarPowerW,
-        solarDailyWh: Number(data.solarDailyWh ?? 0),
-        mpptEfficiencyPct: Number(data.mpptEfficiencyPct ?? 96.0),
-        loadVoltage,
-        loadCurrent: Number(loadCurrent.toFixed(2)),
-        loadPowerW,
-        loadDailyWh: Number(data.loadDailyWh ?? 0),
-        netPowerW: Number((solarPowerW - loadPowerW).toFixed(1)),
-        wifiRssiDbm: Number(data.wifiRssiDbm ?? -60),
-        uptimeSec: Number(data.uptimeSec ?? 0),
-        faultCode: data.faultCode ?? fault.code,
-        faultSeverity: data.faultSeverity ?? fault.severity,
+        battStatus,
+        battCurrentA,
+        battActive,
+        loadKw: rawLoadKw,
+        loadCurrentA,
+        loadActive,
+        loadDailyKwh: loadKwhRef.current,
+        circuitFault,
+        faultCode: evalState.code,
+        faultSeverity: evalState.severity,
+        netKw,
+        uptimeSec: uptimeRef.current,
+        rawPayload,
       };
 
       setTelemetry(nextTelemetry);
+      setHasLivePacket(true);
       setConnectionStatus('connected');
       setConnectionError(null);
       setHistory((prev) => [
@@ -387,51 +327,217 @@ export function usePowerMonitor() {
         {
           timestamp: now,
           timeLabel: formatTimeLabel(now),
+          solarKw,
           battVoltage,
-          solarPowerW,
-          loadPowerW,
+          acInputVoltage,
+          loadKw: rawLoadKw,
         },
       ]);
     } catch (err) {
       window.clearTimeout(timer);
+      const msg = err instanceof Error ? err.message : 'Firebase RTDB unreachable';
       setConnectionStatus('error');
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach ESP32 endpoint';
-      setConnectionError(
-        `${msg} — Ensure the ESP32 is on the same LAN and sends Access-Control-Allow-Origin: *.`
+      setConnectionError(msg);
+      if (lastFaultStateRef.current !== 'OFFLINE') {
+        lastFaultStateRef.current = 'OFFLINE';
+        appendEvent('err', 'Offline', `RTDB sync error: ${msg}`);
+      }
+      setTelemetry((prev) => ({
+        ...prev,
+        faultCode: 'Offline',
+        faultSeverity: 'err',
+      }));
+    }
+  }, [appendEvent, endpointUrl, pollIntervalMs, thresholds]);
+
+  const stepSimulation = useCallback(() => {
+    const now = Date.now();
+    const dtHours = pollIntervalMs / 1000 / 3600;
+    uptimeRef.current += Math.round(pollIntervalMs / 1000);
+
+    // 24V Hybrid Inverter simulation (up to 2.40 kW PV array)
+    const pvMaxKw = 2.4;
+    const jitterPv = (Math.random() - 0.5) * 0.04;
+    const solarKw = relays.pvBreaker
+      ? Number(clamp((irradiancePct / 100) * pvMaxKw + jitterPv, 0, 2.55).toFixed(2))
+      : 0;
+    const solarVoltage =
+      relays.pvBreaker && irradiancePct > 2
+        ? Number((32.5 + (irradiancePct / 100) * 11.2 + (Math.random() - 0.5) * 0.3).toFixed(1))
+        : 0.4;
+    const solarPercentage = relays.pvBreaker
+      ? Math.round(clamp((solarKw / pvMaxKw) * 100, 0, 100))
+      : 0;
+
+    // AC Grid Mains
+    const gridActive = relays.acGridInput && simGridOn;
+    const acInputVoltage = gridActive
+      ? Number((thresholds.nominalAcVoltageV + (Math.random() - 0.5) * 2.4).toFixed(1))
+      : 0;
+    const acStatus = gridActive ? 'MAINS ON' : 'MAINS OFF';
+
+    // Load demand
+    const presetKw: Record<LoadPreset, number> = {
+      idle: 0.14,
+      nominal: 0.68,
+      heavy: 1.55,
+      overload: 2.35,
+    };
+    const loadKw =
+      relays.inverterOutput && !simFaultInjected
+        ? Number(Math.max(0, presetKw[loadPreset] + (Math.random() - 0.5) * 0.04).toFixed(2))
+        : 0;
+
+    // 24V Battery bank SOC & voltage
+    const gridAssistKw = gridActive ? 0.55 : 0;
+    const netPowerKw = solarKw + gridAssistKw - loadKw;
+    const approx24V = 23.2 + (socRef.current / 100) * 4.4;
+    const battCurrentA = relays.batteryContactor
+      ? Number(((netPowerKw * 1000) / approx24V).toFixed(1))
+      : 0;
+
+    const deltaSoc = ((battCurrentA * dtHours * 24) / thresholds.batteryCapacityAh) * 100;
+    socRef.current = clamp(socRef.current + deltaSoc, 5, 100);
+
+    const battPct = Math.round(socRef.current);
+    const battDeficit = Number((100 - socRef.current).toFixed(1));
+    const battVoltage = relays.batteryContactor
+      ? Number(
+          clamp(21.2 + (socRef.current / 100) * 6.4 + battCurrentA * 0.015, 19.8, 28.8).toFixed(2)
+        )
+      : 0;
+
+    const battStatus =
+      battVoltage <= thresholds.lowVoltageCutoffV
+        ? 'CRITICAL'
+        : battVoltage <= thresholds.lowVoltageWarnV
+          ? 'LOW'
+          : battCurrentA > 1.5
+            ? 'CHARGING'
+            : 'NORMAL';
+
+    const circuitFault = simFaultInjected || loadPreset === 'overload';
+    const evalState = evaluateSystemState(battVoltage, circuitFault, battStatus, thresholds);
+
+    solarKwhRef.current = Number((solarKwhRef.current + solarKw * dtHours).toFixed(4));
+    loadKwhRef.current = Number((loadKwhRef.current + loadKw * dtHours).toFixed(4));
+
+    if (evalState.code !== lastFaultStateRef.current) {
+      lastFaultStateRef.current = evalState.code;
+      appendEvent(
+        evalState.severity,
+        evalState.code,
+        `Simulator state: PV ${solarKw.toFixed(2)} kW · Batt ${battVoltage.toFixed(2)} V · ${acStatus}`
       );
     }
-  }, [esp32Url, thresholds]);
 
+    const loadCurrentA =
+      acInputVoltage > 50
+        ? Number(((loadKw * 1000) / acInputVoltage).toFixed(1))
+        : battVoltage > 5
+          ? Number(((loadKw * 1000) / battVoltage).toFixed(1))
+          : 0;
+
+    const rawPayload: FirebaseSensorPayload = {
+      solar_kw: solarKw,
+      solar_voltage: solarVoltage,
+      solar_percentage: solarPercentage,
+      ac_input_voltage: acInputVoltage,
+      ac_status: acStatus,
+      battery_voltage: battVoltage,
+      battery_percentage: battPct,
+      battery_status: battStatus,
+      battery_deficit: battDeficit,
+      circuit_fault: circuitFault,
+    };
+
+    setTelemetry({
+      timestamp: now,
+      solarKw,
+      solarVoltage,
+      solarPercentage,
+      solarDailyKwh: solarKwhRef.current,
+      acInputVoltage,
+      acStatus,
+      gridActive,
+      battVoltage,
+      battPct,
+      battDeficit,
+      battStatus,
+      battCurrentA,
+      battActive: battVoltage > thresholds.lowVoltageCutoffV,
+      loadKw,
+      loadCurrentA,
+      loadActive: !circuitFault && loadKw > 0.01,
+      loadDailyKwh: loadKwhRef.current,
+      circuitFault,
+      faultCode: evalState.code,
+      faultSeverity: evalState.severity,
+      netKw: Number((solarKw - loadKw).toFixed(2)),
+      uptimeSec: uptimeRef.current,
+      rawPayload,
+    });
+
+    setHasLivePacket(true);
+    setConnectionStatus('connected');
+    setConnectionError(null);
+    setHistory((prev) => [
+      ...prev.slice(-59),
+      {
+        timestamp: now,
+        timeLabel: formatTimeLabel(now),
+        solarKw,
+        battVoltage,
+        acInputVoltage,
+        loadKw,
+      },
+    ]);
+  }, [
+    appendEvent,
+    irradiancePct,
+    loadPreset,
+    pollIntervalMs,
+    relays,
+    simFaultInjected,
+    simGridOn,
+    thresholds,
+  ]);
+
+  // Initial immediate poll / step + interval polling
   useEffect(() => {
     if (isPaused) return;
+    if (mode === 'firebase') {
+      pollFirebaseEndpoint();
+    } else {
+      stepSimulation();
+    }
+
     const id = window.setInterval(() => {
-      if (mode === 'simulated') {
-        stepSimulation();
+      if (mode === 'firebase') {
+        pollFirebaseEndpoint();
       } else {
-        pollEsp32Endpoint();
+        stepSimulation();
       }
     }, pollIntervalMs);
+
     return () => window.clearInterval(id);
-  }, [isPaused, mode, pollEsp32Endpoint, pollIntervalMs, stepSimulation]);
+  }, [isPaused, mode, pollFirebaseEndpoint, pollIntervalMs, stepSimulation]);
 
   const clearEvents = useCallback(() => {
     setEvents([]);
   }, []);
 
   const resetEnergyCounters = useCallback(() => {
-    solarWhRef.current = 0;
-    loadWhRef.current = 0;
-    appendFaultEvent('ok', 'COUNTERS RESET', 'Daily solar and load Wh accumulators cleared.');
-  }, [appendFaultEvent]);
+    solarKwhRef.current = 0;
+    loadKwhRef.current = 0;
+    appendEvent('ok', 'Counters Reset', 'Session kWh accumulators cleared.');
+  }, [appendEvent]);
 
   return {
     mode,
     setMode,
-    esp32Url,
-    setEsp32Url,
+    endpointUrl,
+    setEndpointUrl,
     pollIntervalMs,
     setPollIntervalMs,
     isPaused,
@@ -440,6 +546,10 @@ export function usePowerMonitor() {
     setIrradiancePct,
     loadPreset,
     setLoadPreset,
+    simGridOn,
+    setSimGridOn,
+    simFaultInjected,
+    setSimFaultInjected,
     thresholds,
     setThresholds,
     relays,
@@ -451,6 +561,7 @@ export function usePowerMonitor() {
     resetEnergyCounters,
     connectionStatus,
     connectionError,
-    pollNow: mode === 'simulated' ? stepSimulation : pollEsp32Endpoint,
+    hasLivePacket,
+    pollNow: mode === 'firebase' ? pollFirebaseEndpoint : stepSimulation,
   };
 }
