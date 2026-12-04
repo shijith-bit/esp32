@@ -2,10 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BatteryCharging,
+  ChevronDown,
+  Cpu,
+  Home,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sun,
   Trash2,
   Zap,
@@ -110,10 +115,43 @@ export default function App() {
         : 'ok';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0b0e14] text-[#f8fafc]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="border-b border-[#252e3d] bg-[#11161f]">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+    <div className="min-h-screen flex flex-col bg-[#0b0e14] text-[#f8fafc] pb-[72px] md:pb-0">
+      {/* Mobile Phone Curved Top Bar (aligned flush to phone top edge) */}
+      <header className="md:hidden sticky top-0 z-30 bg-gradient-to-r from-[#1d6fe8] to-[#2b82f6] rounded-b-[22px] pt-safe shadow-[0_6px_20px_rgba(15,23,42,0.45)]">
+        <div className="h-[54px] px-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('device')}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-white min-h-[44px] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>AI SECU TECH</span>
+            <ChevronDown className="w-4 h-4 text-white/80" />
+          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('device')}
+              aria-label="Configure device link"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPaused((p) => !p)}
+              aria-label={isPaused ? 'Resume sync' : 'Pause sync'}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Desktop Strict 3-Zone Top Bar */}
+      <header className="hidden md:block border-b border-[#252e3d] bg-[#11161f]">
+        <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
           {/* Zone 1: Single-element Brand Wordmark */}
           <a
             href="#top"
@@ -186,9 +224,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Secondary Telemetry State Ribbon */}
+      {/* Secondary Telemetry State Ribbon (includes quick mobile sub-tabs like reference image) */}
       <div className="border-b border-[#252e3d] bg-[#0b0e14]">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs font-mono tabular-nums">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums">
           <div className="flex flex-wrap items-center gap-3">
             <span className={`font-semibold ${severityTextClass(telemetry.faultSeverity)}`}>
               {severityGlyph(telemetry.faultSeverity)} {telemetry.faultCode}
@@ -219,7 +257,7 @@ export default function App() {
       </div>
 
       {/* Main Content Workspace */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4 sm:py-6">
         {activeTab === 'monitor' && (
           <div className="flex flex-col lg:flex-row gap-6 items-start">
             {/* Primary Left/Center Stage: Power Flow + Summary Cards + Waveform */}
@@ -598,8 +636,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Clean Connection Footer */}
-      <footer className="border-t border-[#252e3d] bg-[#11161f] py-3 px-4 sm:px-6">
+      {/* Desktop Connection Footer */}
+      <footer className="hidden md:block border-t border-[#252e3d] bg-[#11161f] py-3 px-6">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums text-slate-400">
           <div className="flex flex-wrap items-center gap-3">
             <span>
@@ -623,6 +661,55 @@ export default function App() {
           <div>AI SECU TECH · 24V Hybrid Solar Monitor</div>
         </div>
       </footer>
+
+      {/* Mobile Phone Curved Bottom Navigation Bar (aligned flush to phone bottom edge) */}
+      <nav
+        aria-label="Mobile primary navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-gradient-to-r from-[#1d6fe8] to-[#2b82f6] rounded-t-[24px] pb-safe shadow-[0_-6px_24px_rgba(15,23,42,0.45)]"
+      >
+        <div className="grid grid-cols-3 h-[62px] items-center">
+          <button
+            type="button"
+            onClick={() => setActiveTab('monitor')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'monitor' ? 'text-white' : 'text-white/70 hover:text-white'
+            }`}
+          >
+            <Home className={`w-5 h-5 ${activeTab === 'monitor' ? 'stroke-[2.5]' : 'stroke-[1.75]'}`} />
+            <span className="text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
+              Monitor
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('device')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'device' ? 'text-white' : 'text-white/70 hover:text-white'
+            }`}
+          >
+            <Cpu className={`w-5 h-5 ${activeTab === 'device' ? 'stroke-[2.5]' : 'stroke-[1.75]'}`} />
+            <span className="text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
+              Devices
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('thresholds')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              activeTab === 'thresholds' ? 'text-white' : 'text-white/70 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal
+              className={`w-5 h-5 ${activeTab === 'thresholds' ? 'stroke-[2.5]' : 'stroke-[1.75]'}`}
+            />
+            <span className="text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
+              Thresholds
+            </span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }
